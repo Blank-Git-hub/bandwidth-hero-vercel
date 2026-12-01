@@ -49,7 +49,7 @@ async function generateExactHash(buffer) {
 }
 
 const MAX_OUTPUT_DIM = safeInt(process.env.MAX_OUTPUT_DIM, 2560);
-const DEFAULT_QUALITY = safeInt(process.env.DEFAULT_QUALITY, 55);
+const DEFAULT_QUALITY = safeInt(process.env.DEFAULT_QUALITY, 40);
 const MAX_STRIP_WIDTH = safeInt(process.env.MAX_STRIP_WIDTH, 1600);
 const MAX_ANIMATION_FRAMES = safeInt(process.env.MAX_ANIMATION_FRAMES, 2000);
 const ANIMATED_MAX_PIXELS = safeInt(process.env.ANIMATED_MAX_PIXELS, 300_000_000);
@@ -991,7 +991,16 @@ async function detectImageType(buffer, metadata) {
     }
   }
 
-  const isGrayscale = colorVariance < 15;
+ - const isGrayscale = colorVariance < 15;
+  +  // Channel means alone cannot tell grayscale from balanced colour (a red/blue split averages out to grey),
++  // so a grayscale image must also spread its values the same way in every channel.
++  let stdevSpread = 0;
++  if (channels && channels.length >= 3) {
++    const stdevs = channels.slice(0, 3).map((ch) => ch.stdev || 0);
++    stdevSpread = Math.max(...stdevs) - Math.min(...stdevs);
++  }
++
++  const isGrayscale = colorVariance < 15 && stdevSpread < 10;
   const isHighContrast = totalEntropy > 6.5;
   const isColorful = colorVariance > 80;
   const aspectRatio = (metadata.height || 0) / Math.max(metadata.width || 1, 1);
