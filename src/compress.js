@@ -991,16 +991,15 @@ async function detectImageType(buffer, metadata) {
     }
   }
 
- - const isGrayscale = colorVariance < 15;
-  +  // Channel means alone cannot tell grayscale from balanced colour (a red/blue split averages out to grey),
-+  // so a grayscale image must also spread its values the same way in every channel.
-+  let stdevSpread = 0;
-+  if (channels && channels.length >= 3) {
-+    const stdevs = channels.slice(0, 3).map((ch) => ch.stdev || 0);
-+    stdevSpread = Math.max(...stdevs) - Math.min(...stdevs);
-+  }
-+
-+  const isGrayscale = colorVariance < 15 && stdevSpread < 10;
+    // Channel means alone cannot tell grayscale from balanced colour (a red/blue split averages out to grey),
+  // so a grayscale image must also spread its values the same way in every channel.
+  let stdevSpread = 0;
+  if (channels && channels.length >= 3) {
+    const stdevs = channels.slice(0, 3).map((ch) => ch.stdev || 0);
+    stdevSpread = Math.max(...stdevs) - Math.min(...stdevs);
+  }
+
+  const isGrayscale = colorVariance < 15 && stdevSpread < 10;
   const isHighContrast = totalEntropy > 6.5;
   const isColorful = colorVariance > 80;
   const aspectRatio = (metadata.height || 0) / Math.max(metadata.width || 1, 1);
