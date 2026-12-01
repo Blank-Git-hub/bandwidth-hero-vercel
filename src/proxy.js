@@ -222,7 +222,7 @@ function sendGhost(res, cacheSeconds = 3600, hint = null, reason = 'unknown') {
   if (!res.headersSent) {
     res.setHeader('X-Ghost-Reason', reason);
     // Transient failures: answer with a real error status so clients retry instead of saving a blank 1x1 page.
-        const TRANSIENT_STATUS = {
+      const TRANSIENT_STATUS = {
       upstream_timeout: 504,
       byte_budget_exceeded: 503,
       download_budget_exceeded: 503,
@@ -242,19 +242,7 @@ function sendGhost(res, cacheSeconds = 3600, hint = null, reason = 'unknown') {
       return res.status(transientStatus).json({ error: 'Temporary upstream failure', reason });
     }
     // Redirecting the client to the original image is intentionally disabled: it would download uncompressed images.
-    if (
-      [
-        'download_budget_exceeded',
-        'byte_budget_exceeded',
-        'body_too_large',
-        'upstream_timeout',
-        'proxy_error',
-        'decompress_failed',
-        'corrupt_image',
-        'not_an_image'
-      ].includes(reason)
-    )
-      cacheSeconds = 0;
+    if (reason === 'not_an_image') cacheSeconds = 0;
     const accept = String(hint?.accept || '');
     const body = hint?.body;
 
