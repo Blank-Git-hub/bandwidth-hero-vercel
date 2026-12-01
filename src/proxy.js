@@ -222,7 +222,7 @@ function sendGhost(res, cacheSeconds = 3600, hint = null, reason = 'unknown') {
   if (!res.headersSent) {
     res.setHeader('X-Ghost-Reason', reason);
     // Transient failures: answer with a real error status so clients retry instead of saving a blank 1x1 page.
-      const TRANSIENT_STATUS = {
+    const TRANSIENT_STATUS = {
       upstream_timeout: 504,
       byte_budget_exceeded: 503,
       download_budget_exceeded: 503,
