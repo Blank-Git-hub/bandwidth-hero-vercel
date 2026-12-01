@@ -87,6 +87,14 @@ const logger = pino({
   timestamp: pino.stdTimeFunctions.isoTime
 });
 
+// A stray promise rejection would otherwise terminate the instance and cut every other download running on it.
+process.on('unhandledRejection', (reason) => {
+  logger.error(
+    { event: 'UNHANDLED_REJECTION', error: String(reason?.message || reason).split('?')[0] },
+    '[UNHANDLED REJECTION]'
+  );
+});
+
 // Instance start marker: lets you line up cold starts and recycles with slow or stuck periods.
 logger.info(
   {
