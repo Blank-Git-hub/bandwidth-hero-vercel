@@ -991,7 +991,7 @@ async function detectImageType(buffer, metadata) {
     }
   }
 
-    // Channel means alone cannot tell grayscale from balanced colour (a red/blue split averages out to grey),
+  // Channel means alone cannot tell grayscale from balanced colour (a red/blue split averages out to grey),
   // so a grayscale image must also spread its values the same way in every channel.
   let stdevSpread = 0;
   if (channels && channels.length >= 3) {
