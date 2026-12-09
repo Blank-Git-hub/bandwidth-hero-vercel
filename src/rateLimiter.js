@@ -7,6 +7,8 @@ const memory = new Map();
 const UPSTASH_URL = String(process.env.UPSTASH_REDIS_REST_URL || '').trim();
 const UPSTASH_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
 
+const UPSTASH_PIPELINE_URL = `${UPSTASH_URL.replace(/\/+$/, '')}/pipeline`;
+
 const DISTRIBUTED_ENABLED = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
 
 const DISTRIBUTED_TIMEOUT_MS = (() => {
@@ -149,7 +151,7 @@ async function upstashCommand(commands) {
   const timer = setTimeout(() => controller.abort(), DISTRIBUTED_TIMEOUT_MS);
 
   try {
-    const res = await fetch(UPSTASH_URL, {
+    const res = await fetch(UPSTASH_PIPELINE_URL, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${UPSTASH_TOKEN}`,
