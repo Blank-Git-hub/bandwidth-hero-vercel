@@ -329,6 +329,9 @@ function isSharpDecodeError(err) {
     msg.includes('vips') ||
     msg.includes('decode') ||
     msg.includes('corrupt') ||
+    msg.includes('libpng read error') ||
+    msg.includes('not enough data') ||
+    msg.includes('bad seek') ||
     code === 'err_sharp_decode' ||
     code === 'vips_error'
   );
