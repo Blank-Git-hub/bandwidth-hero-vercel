@@ -1845,8 +1845,6 @@ export default async function compress(req, res, buffer, governor) {
 
       let effort = adaptive.effort;
       const predictedEncodeMs = adaptive.predictedMs;
-      const risk = adaptive.risk;
-      const bucket = adaptive.bucket;
 
       // CPU pressure reduces effort
       if (cpuPressure) {
@@ -2384,117 +2382,59 @@ export default async function compress(req, res, buffer, governor) {
       activeEncodes++;
 
       try {
+        const onAbort = () => {
+          pipeline.destroy();
+        };
         if (ENABLE_TIMEOUT_GUILLOTINE) {
-          const onAbort = () => {
-            pipeline.destroy();
-          };
           signal.addEventListener('abort', onAbort, { once: true });
+        }
 
-          try {
-            switch (outputFormat) {
-              case 'avif':
-                outputBuffer = await pipeline
-                  .avif({
-                    quality: Math.min(quality, 63),
-                    effort: Math.min(Math.max(safeEncodeEffort, 0), 9),
-                    chromaSubsampling: getChromaSubsampling(analysis, 'avif')
-                  })
-                  .toBuffer();
-                contentType = 'image/avif';
-                break;
-              case 'webp':
-                const webpOptions = {
-                  quality,
-                  effort: Math.min(Math.max(safeEncodeEffort, 0), 6),
-                  smartSubsample: true,
-                  preset: getWebpPreset(analysis, lineArtResult, origW, origH),
-                  minSize: parseTriState(req.query?.minsize, false)
-                };
-
-                // ANIMATION ANTI-GHOSTING & ANTI-PIXILATION:
-                // 1. smartSubsample blurs edges, which the motion estimator smears (ghosting).
-                // 2. Low effort = poor motion vectors (ghosting). Force min 4 for animations.
-                // 3. Animations need higher quality to prevent macroblocking (pixilation).
-                if (isAnimated) {
-                  webpOptions.smartSubsample = false;
-                  // Ghosting is controlled by smartSubsample + quality, not brute effort.
-                  // Effort 4 is 2.5x effort 0 (WEBP_EFFORT_FACTOR 0.40 -> 1.00) and blows
-                  // the deadline on high frame counts. Scale the cap by frame count.
-                  const animEffortCap = frames > 100 ? 0 : frames > 50 ? 2 : 4;
-                  webpOptions.effort = Math.min(Math.max(webpOptions.effort, 0), animEffortCap);
-                  webpOptions.quality = Math.min(95, webpOptions.quality + 15);
-                  res.setHeader('X-WebP-Animation-Tuning', `ANTI_GHOST_CAP_${animEffortCap}`);
-                }
-
-                outputBuffer = await pipeline.webp(webpOptions).toBuffer();
-                contentType = 'image/webp';
-                break;
-              case 'jpeg':
-              default:
-                const isExtremeJpeg = width > AVIF_MAX_DIMENSION || height > AVIF_MAX_DIMENSION;
-
-                // Bandwidth-optimized JPEG quality:
-                // Manga/line art tolerates lower quality than photos.
-                // Reduce by 2 for manga strips to squeeze more bytes.
-                let jpegQuality = isExtremeJpeg ? Math.min(quality, 75) : quality;
-                if (
-                  !isExtremeJpeg &&
-                  (analysis.isMangaStrip || analysis.isMangaPage || analysis.isMangaWidePage || analysis.isGrayscale)
-                ) {
-                  jpegQuality = Math.max(1, jpegQuality - 2);
-                }
-
-                const jpegChroma = getChromaSubsampling(analysis, 'jpeg');
-
-                outputBuffer = await pipeline
-                  .jpeg({
-                    quality: jpegQuality,
-                    progressive: true,
-                    mozjpeg: true,
-                    chromaSubsampling: jpegChroma,
-                    trellisQuantisation: true,
-                    overshootDeringing: true,
-                    optimiseScans: true
-                  })
-                  .toBuffer();
-                contentType = 'image/jpeg';
-                if (isExtremeJpeg) {
-                  res.setHeader('X-Extreme-JPEG', 'OPTIMIZED');
-                }
-                res.setHeader('X-Jpeg-Bandwidth-Mode', 'ACTIVE');
-                break;
-            }
-          } finally {
-            signal.removeEventListener('abort', onAbort);
-          }
-        } else {
+        try {
           switch (outputFormat) {
             case 'avif':
               outputBuffer = await pipeline
                 .avif({
                   quality: Math.min(quality, 63),
                   effort: Math.min(Math.max(safeEncodeEffort, 0), 9),
-                  chromaSubsampling: getChromaSubsampling(analysis)
+                  chromaSubsampling: getChromaSubsampling(analysis, 'avif')
                 })
                 .toBuffer();
               contentType = 'image/avif';
               break;
             case 'webp':
-              outputBuffer = await pipeline
-                .webp({
-                  quality,
-                  effort: Math.min(Math.max(safeEncodeEffort, 0), 6),
-                  smartSubsample: true,
-                  preset: getWebpPreset(analysis, lineArtResult, origW, origH),
-                  minSize: parseTriState(req.query?.minsize, false)
-                })
-                .toBuffer();
+              const webpOptions = {
+                quality,
+                effort: Math.min(Math.max(safeEncodeEffort, 0), 6),
+                smartSubsample: true,
+                preset: getWebpPreset(analysis, lineArtResult, origW, origH),
+                minSize: parseTriState(req.query?.minsize, false)
+              };
+
+              // ANIMATION ANTI-GHOSTING & ANTI-PIXILATION:
+              // 1. smartSubsample blurs edges, which the motion estimator smears (ghosting).
+              // 2. Low effort = poor motion vectors (ghosting). Force min 4 for animations.
+              // 3. Animations need higher quality to prevent macroblocking (pixilation).
+              if (isAnimated) {
+                webpOptions.smartSubsample = false;
+                // Ghosting is controlled by smartSubsample + quality, not brute effort.
+                // Effort 4 is 2.5x effort 0 (WEBP_EFFORT_FACTOR 0.40 -> 1.00) and blows
+                // the deadline on high frame counts. Scale the cap by frame count.
+                const animEffortCap = frames > 100 ? 0 : frames > 50 ? 2 : 4;
+                webpOptions.effort = Math.min(Math.max(webpOptions.effort, 0), animEffortCap);
+                webpOptions.quality = Math.min(95, webpOptions.quality + 15);
+                res.setHeader('X-WebP-Animation-Tuning', `ANTI_GHOST_CAP_${animEffortCap}`);
+              }
+
+              outputBuffer = await pipeline.webp(webpOptions).toBuffer();
               contentType = 'image/webp';
               break;
             case 'jpeg':
             default:
               const isExtremeJpeg = width > AVIF_MAX_DIMENSION || height > AVIF_MAX_DIMENSION;
 
+              // Bandwidth-optimized JPEG quality:
+              // Manga/line art tolerates lower quality than photos.
+              // Reduce by 2 for manga strips to squeeze more bytes.
               let jpegQuality = isExtremeJpeg ? Math.min(quality, 75) : quality;
               if (
                 !isExtremeJpeg &&
@@ -2522,6 +2462,10 @@ export default async function compress(req, res, buffer, governor) {
               }
               res.setHeader('X-Jpeg-Bandwidth-Mode', 'ACTIVE');
               break;
+          }
+        } finally {
+          if (ENABLE_TIMEOUT_GUILLOTINE) {
+            signal.removeEventListener('abort', onAbort);
           }
         }
       } finally {
@@ -2867,7 +2811,11 @@ export default async function compress(req, res, buffer, governor) {
     }
     const tmpFreeMB = await getTmpFreeMB();
     // Corrupt/truncated input: let the proxy re-fetch and retry instead of failing here.
-    if (/corrupt|premature end|invalid image/i.test(safeMessage) && !res.headersSent && !res.writableEnded) {
+    if (
+      /corrupt|premature end|invalid image|libpng read error|not enough data|bad seek/i.test(safeMessage) &&
+      !res.headersSent &&
+      !res.writableEnded
+    ) {
       throw err;
     }
 
