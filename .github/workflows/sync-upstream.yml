@@ -2,7 +2,7 @@ name: Sync upstream fork
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # Runs every Monday at 6 AM UTC
+    - cron: '0 6 * * 1' # Runs every Monday at 6 AM UTC
   workflow_dispatch:
 
 permissions:
@@ -27,13 +27,13 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/hos1818/bandwidth-hero-vercel.git 2>/dev/null || true
           git fetch upstream
-          
+
           # Check if upstream/main is already an ancestor of our HEAD
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "✅ Already up to date. Upstream has no new changes."
             exit 0
           fi
-          
+
           # If a sync PR is already open, do not create another branch and PR on top of it
           OPEN_SYNC_BRANCHES="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 100 --json headRefName --jq '.[] | select(.headRefName | startswith("upstream-sync-")) | .headRefName')"
           if [ -n "$OPEN_SYNC_BRANCHES" ]; then
@@ -44,14 +44,14 @@ jobs:
           # If upstream actually has NEW commits, create a sync branch
           SYNC_BRANCH="upstream-sync-$(date +%s)"
           git checkout -b "$SYNC_BRANCH"
-          
-          # 🛑 SURGICAL FIX: Stop swallowing merge conflicts. 
+
+          # On a merge conflict, abort the merge and fail the job so nothing half-merged is pushed.
           if ! git merge upstream/main --no-edit --allow-unrelated-histories; then
             echo "❌ Merge conflict detected. Aborting sync to prevent silent failures."
             git merge --abort
             exit 1
           fi
-          
+
           # If the merge changed nothing, the upstream commits are already in main (merged via squash or rebase), so stop here.
           if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'origin/main^{tree}')" ]; then
             echo "✅ Upstream changes are already in main. Nothing new to review."
@@ -59,7 +59,7 @@ jobs:
           fi
 
           git push origin "$SYNC_BRANCH"
-          
+
           # Open a PR so you can review their new code before it touches your security armor
           gh pr create \
             --repo "$GITHUB_REPOSITORY" \
