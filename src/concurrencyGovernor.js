@@ -293,10 +293,11 @@ function releaseEncode(outcome = {}) {
   if (now - encodeLastAdjustAt < ENCODE_COOLDOWN_MS) return;
 
   const rss = memoryGovernor.getRssMB();
+  const rssSafe = memoryGovernor.MEMORY_CEILING_MB - RSS_SAFE_OFFSET_MB;
   const critical = memoryGovernor.isCritical();
 
-  // DECREASE: timeout, critical memory, or very slow encode
-  if (timedOut || critical || encodeTimeMs > ENCODE_TIME_THRESHOLD_MS) {
+  // DECREASE: timeout, critical memory, high RSS, or very slow encode
+  if (timedOut || critical || rss > rssSafe || encodeTimeMs > ENCODE_TIME_THRESHOLD_MS) {
     const newLimit = Math.max(ENCODE_MIN_LIMIT, Math.floor(encodeLimit * DECREASE_FACTOR));
     if (newLimit < encodeLimit) {
       encodeLimit = newLimit;
@@ -305,6 +306,7 @@ function releaseEncode(outcome = {}) {
 
       if (timedOut) encodeLastReason = 'timeout';
       else if (critical) encodeLastReason = 'memory_critical';
+      else if (rss > rssSafe) encodeLastReason = 'rss_high';
       else encodeLastReason = 'slow_encode';
     }
     return;
