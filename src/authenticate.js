@@ -140,10 +140,6 @@ async function isAuthRateLimited(key) {
   }
 }
 
-async function clearAuthFailure(_key) {
-  // Intentionally a no-op: the reset now runs inside recordSuccessfulRequest() so both calls are concurrent.
-}
-
 function parseBasicAuth(req) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Basic ')) return undefined;
@@ -246,7 +242,6 @@ export default async function authenticate(req, res, next) {
       });
     }
 
-    await clearAuthFailure(clientKey);
     await recordSuccessfulRequest(clientKey);
     return next();
   }
@@ -263,7 +258,6 @@ export default async function authenticate(req, res, next) {
       });
     }
 
-    await clearAuthFailure(clientKey);
     await recordSuccessfulRequest(clientKey);
     return next();
   }
@@ -285,7 +279,6 @@ export default async function authenticate(req, res, next) {
         });
       }
 
-      await clearAuthFailure(clientKey);
       await recordSuccessfulRequest(clientKey);
       return next();
     }
@@ -304,7 +297,6 @@ export default async function authenticate(req, res, next) {
         });
       }
 
-      await clearAuthFailure(clientKey);
       await recordSuccessfulRequest(clientKey);
       return next();
     }
