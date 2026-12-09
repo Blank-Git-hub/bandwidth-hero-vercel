@@ -82,8 +82,6 @@ const ALLOW_ACCEPT_FALLBACK = ['1', 'true', 'yes', 'on'].includes(
     .toLowerCase()
 );
 
-const AUTH_PARAMS = ['api', 'apikey', 'api_key'];
-
 // Allowed processing modes (raw/bypass are not accepted)
 const ALLOWED_MODES = new Set(['auto', 'photo', 'normal', 'manga', 'comic', 'strip', 'webtoon', 'manhwa', 'manhua']);
 
