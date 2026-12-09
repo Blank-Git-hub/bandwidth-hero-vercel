@@ -1,4 +1,4 @@
-// Vercel Edge Middleware
+// Vercel Routing Middleware
 export default function middleware(request) {
   const url = new URL(request.url);
 
