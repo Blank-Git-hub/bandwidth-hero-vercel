@@ -294,12 +294,13 @@ function sanitizeError(err) {
   msg = msg.replace(/(api[_-]?key|apikey|api|key|token|secret|password)=([^\s&]*)/gi, '$1=[REDACTED]');
   return msg;
 }
-// OBSERVABILITY: safe, redacted, single-line preview of upstream failure bodies.
+
 function declaredRiffBytes(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12 || buffer.toString('latin1', 0, 4) !== 'RIFF') return null;
   return buffer.readUInt32LE(4) + 8;
 }
 
+// OBSERVABILITY: safe, redacted, single-line preview of upstream failure bodies.
 function bodyPreview(buffer, maxBytes = 64) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) return '';
   const slice = buffer.subarray(0, Math.min(maxBytes, buffer.length));
