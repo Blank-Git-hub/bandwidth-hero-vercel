@@ -4,8 +4,22 @@ const CLEANUP_INTERVAL_MS = 10000;
 let lastCleanup = 0;
 const memory = new Map();
 
-const UPSTASH_URL = String(process.env.UPSTASH_REDIS_REST_URL || '').trim();
-const UPSTASH_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+// Use one complete credential pair and never mix names across pairs.
+// Vercel's Upstash integration may inject the older KV_* names instead of the UPSTASH_* ones.
+const upstashCredentials = (() => {
+  const url = String(process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const token = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+
+  if (url && token) return { url, token };
+
+  return {
+    url: String(process.env.KV_REST_API_URL || '').trim(),
+    token: String(process.env.KV_REST_API_TOKEN || '').trim()
+  };
+})();
+
+const UPSTASH_URL = upstashCredentials.url;
+const UPSTASH_TOKEN = upstashCredentials.token;
 
 const UPSTASH_PIPELINE_URL = `${UPSTASH_URL.replace(/\/+$/, '')}/pipeline`;
 
