@@ -21,6 +21,7 @@ import { getMetrics, checkHealth } from './src/compress.js';
 import memoryGovernor from './src/memoryGovernor.js';
 import adaptiveDirector from './src/adaptiveDirector.js';
 import inflight from './src/inflight.js';
+import rateLimiter from './src/rateLimiter.js';
 
 const brotliCompressAsync = promisify(brotliCompress);
 
@@ -102,7 +103,8 @@ logger.info(
     node: process.version,
     onVercel: Boolean(process.env.VERCEL),
     memoryCeilingMB: memoryGovernor.MEMORY_CEILING_MB,
-    rssMB: memoryGovernor.getRssMB()
+    rssMB: memoryGovernor.getRssMB(),
+    rateLimitStore: rateLimiter.DISTRIBUTED_ENABLED ? 'upstash' : 'memory'
   },
   '[INSTANCE START]'
 );
