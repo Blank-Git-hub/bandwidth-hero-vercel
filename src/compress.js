@@ -1848,7 +1848,7 @@ export default async function compress(req, res, buffer, governor) {
 
       // CPU pressure reduces effort
       if (cpuPressure) {
-        effort = Math.max(2, effort - 2);
+        if (effort > 2) effort = Math.max(2, effort - 2);
         res.setHeader('X-CPU-Effort-Reduced', 'TRUE');
       }
 
@@ -2735,7 +2735,7 @@ export default async function compress(req, res, buffer, governor) {
       });
 
       res.setHeader(
-        'X-Watchdog',
+        'X-Watchdog-Timings',
         Object.entries(watchdog)
           .map(([k, v]) => `${k}:${v}ms`)
           .join(',')
