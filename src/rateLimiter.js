@@ -1,3 +1,9 @@
+import pino from 'pino';
+
+const logger = pino({
+  level: process.env.LOG_LEVEL || 'info'
+});
+
 const MEMORY_MAX = 2000;
 const CLEANUP_INTERVAL_MS = 10000;
 
@@ -42,7 +48,8 @@ const UPSTASH_CIRCUIT_OPEN_MS = safeInt(process.env.UPSTASH_CIRCUIT_OPEN_MS, 100
 const upstashCircuit = {
   failures: 0,
   openUntil: 0,
-  halfOpenProbe: false
+  halfOpenProbe: false,
+  reported: false
 };
 
 function assertUpstashCircuitAllows() {
@@ -64,12 +71,17 @@ function assertUpstashCircuitAllows() {
 }
 
 function recordUpstashSuccess() {
+  if (upstashCircuit.reported) {
+    logger.info({ event: 'UPSTASH_CIRCUIT_CLOSED' }, '[RATE LIMIT] Upstash recovered; distributed limits resumed');
+  }
+
   upstashCircuit.failures = 0;
   upstashCircuit.openUntil = 0;
   upstashCircuit.halfOpenProbe = false;
+  upstashCircuit.reported = false;
 }
 
-function recordUpstashFailure() {
+function recordUpstashFailure(err) {
   const wasHalfOpen = upstashCircuit.halfOpenProbe;
   upstashCircuit.halfOpenProbe = false;
 
@@ -83,6 +95,14 @@ function recordUpstashFailure() {
   if (upstashCircuit.failures >= UPSTASH_CIRCUIT_FAILURE_THRESHOLD) {
     upstashCircuit.openUntil = Date.now() + UPSTASH_CIRCUIT_OPEN_MS;
     upstashCircuit.failures = 0;
+
+    if (!upstashCircuit.reported) {
+      upstashCircuit.reported = true;
+      logger.warn(
+        { event: 'UPSTASH_CIRCUIT_OPEN', reason: String(err?.message || err), openMs: UPSTASH_CIRCUIT_OPEN_MS },
+        '[RATE LIMIT] Upstash unavailable; falling back to per-instance in-memory limits'
+      );
+    }
   }
 }
 
@@ -176,15 +196,27 @@ async function upstashCommand(commands) {
     });
 
     if (!res.ok) {
-      throw new Error('UPSTASH_HTTP_ERROR');
+      throw new Error(`UPSTASH_HTTP_ERROR_${res.status}`);
     }
 
     const json = await res.json();
+
+    // A pipeline answers HTTP 200 even when individual commands fail (e.g. a read-only token), so check every entry.
+    if (!Array.isArray(json) || json.length !== commands.length) {
+      throw new Error('UPSTASH_BAD_RESPONSE');
+    }
+
+    const failed = json.find((entry) => entry?.error);
+
+    if (failed) {
+      throw new Error(`UPSTASH_COMMAND_ERROR: ${String(failed.error).slice(0, 80)}`);
+    }
+
     recordUpstashSuccess();
 
     return json;
   } catch (err) {
-    recordUpstashFailure();
+    recordUpstashFailure(err);
     throw err;
   } finally {
     clearTimeout(timer);
