@@ -152,7 +152,7 @@ export function getEffortLimitByMp({ format = 'avif', width = 0, height = 0, fra
   const mp = px / 1_000_000;
 
   if (format === 'avif') {
-    if (mp <= 1) return 4;
+    if (mp <= 1) return 3;
     if (mp <= 6) return 3;
     if (mp <= 18) return 2;
     return 1;
