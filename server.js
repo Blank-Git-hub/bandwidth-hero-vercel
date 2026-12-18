@@ -189,7 +189,7 @@ app.use((req, res, next) => {
         timeoutGuillotine: String(res.getHeader('x-timeout-guillotine') || ''),
         path: String(req.url || '').split('?')[0]
       },
-      '[RESPONSE FINAL]'
+      'RESPONSE FINAL'
     );
   });
 
