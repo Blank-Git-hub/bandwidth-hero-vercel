@@ -112,16 +112,17 @@ logger.info(
 app.use(
   pinoHttp({
     logger,
-    customProps: (req) => ({ reqId: req.id }),
     // Instance snapshot on every access-log line (inflight = other requests running at completion).
     customSuccessObject: (req, res, val) => ({
       ...val,
+      reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
       uptimeSec: Math.floor(process.uptime())
     }),
     customErrorObject: (req, res, err, val) => ({
       ...val,
+      reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
       uptimeSec: Math.floor(process.uptime())
