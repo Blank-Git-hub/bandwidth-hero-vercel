@@ -83,7 +83,9 @@ app.use((req, res, next) => {
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
   formatters: {
-    level: (label) => ({ level: label })
+    level: (label) => ({ level: label }),
+    // Drop pid, hostname and the per-request `req` binding: every line carries its own `reqId`.
+    bindings: () => ({})
   },
   timestamp: pino.stdTimeFunctions.isoTime
 });
@@ -115,6 +117,7 @@ app.use(
     // Instance snapshot on every access-log line (inflight = other requests running at completion).
     customSuccessObject: (req, res, val) => ({
       ...val,
+      req: { id: req.id, method: req.method, url: req.url },
       reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
@@ -122,6 +125,7 @@ app.use(
     }),
     customErrorObject: (req, res, err, val) => ({
       ...val,
+      req: { id: req.id, method: req.method, url: req.url },
       reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
