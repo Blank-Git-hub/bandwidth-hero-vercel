@@ -2663,17 +2663,6 @@ export default async function compress(req, res, buffer, governor) {
       log.info({
         event: 'COMPRESS',
         reqId,
-        activeRequests,
-        activeEncodes,
-        concurrency: {
-          enabled: concurrencyStatus.enabled,
-          requestLimit: concurrencyStatus.limit,
-          requestActive: concurrencyStatus.active,
-          requestReason: concurrencyStatus.lastReason,
-          encodeLimit: concurrencyStatus.encode.limit,
-          encodeActive: concurrencyStatus.encode.active,
-          encodeReason: concurrencyStatus.encode.lastReason
-        },
         url: (() => {
           try {
             const u = new URL(req.opts?.url);
@@ -2711,7 +2700,7 @@ export default async function compress(req, res, buffer, governor) {
         cpuPressure,
         cpuLagMs: Math.round(eventLoopLag * 100) / 100,
         cpuPressureDisabledEnhancements: cpuPressure,
-        enhancements: enhancementState,
+        enhancements: Object.fromEntries(Object.entries(enhancementState).filter(([, value]) => value !== false)),
         appliedEnhancements,
         watchdog,
         totalElapsedMs: Date.now() - (req.proxyStartedAt || startedAt),
@@ -2731,6 +2720,17 @@ export default async function compress(req, res, buffer, governor) {
           memoryPressure: memoryGovernor.isUnderPressure(),
           watchdogScaleFactor: watchdogScaleFactor,
           finalEffort: safeEncodeEffort
+        },
+        activeRequests,
+        activeEncodes,
+        concurrency: {
+          enabled: concurrencyStatus.enabled,
+          requestLimit: concurrencyStatus.limit,
+          requestActive: concurrencyStatus.active,
+          requestReason: concurrencyStatus.lastReason,
+          encodeLimit: concurrencyStatus.encode.limit,
+          encodeActive: concurrencyStatus.encode.active,
+          encodeReason: concurrencyStatus.encode.lastReason
         }
       });
 
