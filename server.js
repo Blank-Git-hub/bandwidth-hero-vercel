@@ -109,14 +109,39 @@ function namedEvents(events) {
 
   return Object.fromEntries(
     events.map(({ event, ...fields }) => {
-      let key = String(event);
+      const name = String(event ?? fields.msg ?? 'EVENT');
+      let key = name;
 
-      for (let count = 2; used.has(key); count += 1) key = `${event}-${count}`;
+      for (let count = 2; used.has(key); count += 1) key = `${name}-${count}`;
 
       used.add(key);
       return [key, fields];
     })
   );
+}
+
+function holdEvent(requestId, event) {
+  let held = heldEvents.get(requestId);
+
+  if (!held) {
+    if (heldEvents.size >= HELD_MAX_REQUESTS) {
+      const [oldestId, oldest] = heldEvents.entries().next().value;
+      heldEvents.delete(oldestId);
+      writeHeldAsLines(oldestId, oldest);
+    }
+
+    held = { at: Date.now(), events: [], dropped: 0, completion: null, timer: null, finalSeen: false };
+    heldEvents.set(requestId, held);
+  }
+
+  if (held.events.length < HELD_MAX_EVENTS) held.events.push(event);
+  else held.dropped += 1;
+
+  // RESPONSE_FINAL is the last line logged for a request, so the combined line can be written now.
+  if (event.event === 'RESPONSE_FINAL') {
+    held.finalSeen = true;
+    if (held.completion) writeCombinedLine(requestId);
+  }
 }
 
 function writeCombinedLine(requestId) {
@@ -188,29 +213,16 @@ const logDestination = {
 
     if (requestId && entry.event && entry.level === 'info' && !closedRequests.has(requestId)) {
       const { level, reqId, req, ...event } = entry;
-      let held = heldEvents.get(requestId);
 
-      if (!held) {
-        if (heldEvents.size >= HELD_MAX_REQUESTS) {
-          const [oldestId, oldest] = heldEvents.entries().next().value;
-          heldEvents.delete(oldestId);
-          writeHeldAsLines(oldestId, oldest);
-        }
-
-        held = { at: Date.now(), events: [], dropped: 0, completion: null, timer: null, finalSeen: false };
-        heldEvents.set(requestId, held);
-      }
-
-      if (held.events.length < HELD_MAX_EVENTS) held.events.push(event);
-      else held.dropped += 1;
-
-      // RESPONSE_FINAL is the last line logged for a request, so the combined line can be written now.
-      if (event.event === 'RESPONSE_FINAL') {
-        held.finalSeen = true;
-        if (held.completion) writeCombinedLine(requestId);
-      }
-
+      holdEvent(requestId, event);
       return;
+    }
+
+    // Warnings and errors are still written immediately below, and a copy goes into the request's combined entry.
+    if (requestId && (entry.level === 'warn' || entry.level === 'error') && !closedRequests.has(requestId)) {
+      const { reqId, req, ...copy } = entry;
+
+      holdEvent(requestId, copy);
     }
 
     if (requestId && (entry.msg === 'request completed' || entry.msg === 'request errored')) {
