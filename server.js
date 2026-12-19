@@ -102,6 +102,23 @@ function writeHeldAsLines(requestId, held) {
   }
 }
 
+// Name each event by its `event` field, so the viewer shows FETCH_COMPLETE instead of 0.
+// A repeated name gets a hyphen and a count: COMPRESS, COMPRESS-2, COMPRESS-3.
+function namedEvents(events) {
+  const used = new Set();
+
+  return Object.fromEntries(
+    events.map(({ event, ...fields }) => {
+      let key = String(event);
+
+      for (let count = 2; used.has(key); count += 1) key = `${event}-${count}`;
+
+      used.add(key);
+      return [key, fields];
+    })
+  );
+}
+
 function sweepHeldEvents(force = false) {
   const now = Date.now();
 
@@ -175,7 +192,7 @@ const logDestination = {
         closedRequests.set(requestId, Date.now());
 
         if (held) {
-          entry.events = held.events;
+          entry.events = namedEvents(held.events);
           if (held.dropped) entry.eventsDropped = held.dropped;
         }
 
