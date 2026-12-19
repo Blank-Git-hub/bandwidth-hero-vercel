@@ -240,7 +240,17 @@ const RECYCLE_RSS_MB = Math.floor(memoryGovernor.MEMORY_CEILING_MB * 0.35);
 
 // RESOURCE WATCHDOG:
 // If the instance is idle and /tmp is exhausted or RSS is above the recycle threshold, recycle cleanly.
+let lastWatchdogTickAt = Date.now();
+
 setInterval(async () => {
+  const tickAt = Date.now();
+  const sinceLastTick = tickAt - lastWatchdogTickAt;
+  lastWatchdogTickAt = tickAt;
+
+  // A tick that arrives more than a second later than scheduled means the instance was frozen between requests,
+  // and a request may be waiting to be read right now. Skip this tick; the next one will see it.
+  if (sinceLastTick > 11000) return;
+
   if (isShuttingDown || activeRequests > 0 || activeEncodes > 0 || inflight.current() > 0) return;
 
   // Best-effort cleanup of stale libvips temp files.
@@ -1748,6 +1758,7 @@ export default async function compress(req, res, buffer, governor) {
         allowEnhancements &&
         (metadata.pages || 1) <= 1 &&
         analysis.isGrayscale &&
+        analysis.aspectRatio < 2 &&
         !isMangaMode &&
         !isStripMode &&
         !analysis.isMangaStrip &&
@@ -2878,10 +2889,11 @@ export default async function compress(req, res, buffer, governor) {
         { event: 'SELF_RECYCLE', rssMB: currentRssMB, recycleMB: RECYCLE_RSS_MB, afterRefusal: recycleAfterRefusal },
         '[SELF-RECYCLE] RSS above recycle threshold or page refused on an idle instance, recycling after response flush'
       );
-      const recycle = () =>
-        setTimeout(() => {
-          if (activeRequests === 0 && inflight.current() === 0) process.exit(0);
-        }, 250).unref();
+      // Exit as soon as the response is done. A timer would not fire until the instance is thawed for the next
+      // request, and would then exit underneath it.
+      const recycle = () => {
+        if (activeRequests === 0 && inflight.current() === 0) process.exit(0);
+      };
       if (res.writableEnded || res.destroyed) recycle();
       else res.once('close', recycle);
     }
