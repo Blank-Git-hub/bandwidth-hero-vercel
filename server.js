@@ -80,15 +80,126 @@ app.use((req, res, next) => {
   next();
 });
 
-const logger = pino({
-  level: process.env.LOG_LEVEL || 'info',
-  formatters: {
-    level: (label) => ({ level: label }),
-    // Drop pid, hostname and the per-request `req` binding: every line carries its own `reqId`.
-    bindings: () => ({})
-  },
-  timestamp: pino.stdTimeFunctions.isoTime
+// One log entry per request: info-level event lines are held until that request's own
+// "request completed" line, then written together as its `events` list.
+// Warnings, errors and lines without a request ID are written immediately.
+const HELD_MAX_REQUESTS = 500;
+const HELD_MAX_EVENTS = 100;
+const HELD_MAX_AGE_MS = 120000;
+const CLOSED_MAX_REQUESTS = 2000;
+const CLOSED_MAX_AGE_MS = 60000;
+const heldEvents = new Map();
+const closedRequests = new Map();
+const stdoutStream = pino.destination(1);
+
+function writeLogLine(entry) {
+  stdoutStream.write(`${typeof entry === 'string' ? entry.trimEnd() : JSON.stringify(entry)}\n`);
+}
+
+function writeHeldAsLines(requestId, held) {
+  for (const event of held.events) {
+    writeLogLine({ level: 'info', reqId: requestId, ...event });
+  }
+}
+
+function sweepHeldEvents(force = false) {
+  const now = Date.now();
+
+  for (const [requestId, held] of heldEvents) {
+    if (force || now - held.at > HELD_MAX_AGE_MS) {
+      heldEvents.delete(requestId);
+      writeHeldAsLines(requestId, held);
+    }
+  }
+
+  for (const [requestId, closedAt] of closedRequests) {
+    if (now - closedAt > CLOSED_MAX_AGE_MS) closedRequests.delete(requestId);
+  }
+}
+
+setInterval(sweepHeldEvents, 30000).unref();
+
+process.on('exit', () => {
+  sweepHeldEvents(true);
+
+  try {
+    stdoutStream.flushSync();
+  } catch {
+    // Nothing more can be done while exiting.
+  }
 });
+
+const logDestination = {
+  write(line) {
+    let entry;
+
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      writeLogLine(line);
+      return;
+    }
+
+    const requestId = typeof entry.reqId === 'string' ? entry.reqId : '';
+
+    if (requestId && entry.event && entry.level === 'info' && !closedRequests.has(requestId)) {
+      const { level, reqId, req, ...event } = entry;
+      let held = heldEvents.get(requestId);
+
+      if (!held) {
+        if (heldEvents.size >= HELD_MAX_REQUESTS) {
+          const [oldestId, oldest] = heldEvents.entries().next().value;
+          heldEvents.delete(oldestId);
+          writeHeldAsLines(oldestId, oldest);
+        }
+
+        held = { at: Date.now(), events: [], dropped: 0 };
+        heldEvents.set(requestId, held);
+      }
+
+      if (held.events.length < HELD_MAX_EVENTS) held.events.push(event);
+      else held.dropped += 1;
+      return;
+    }
+
+    if (requestId && (entry.msg === 'request completed' || entry.msg === 'request errored')) {
+      // Wait one turn of the event loop so the closing RESPONSE_FINAL line is included.
+      setImmediate(() => {
+        const held = heldEvents.get(requestId);
+        heldEvents.delete(requestId);
+
+        if (closedRequests.size >= CLOSED_MAX_REQUESTS) {
+          closedRequests.delete(closedRequests.keys().next().value);
+        }
+
+        closedRequests.set(requestId, Date.now());
+
+        if (held) {
+          entry.events = held.events;
+          if (held.dropped) entry.eventsDropped = held.dropped;
+        }
+
+        writeLogLine(entry);
+      });
+      return;
+    }
+
+    writeLogLine(line);
+  }
+};
+
+const logger = pino(
+  {
+    level: process.env.LOG_LEVEL || 'info',
+    formatters: {
+      level: (label) => ({ level: label }),
+      // Drop pid, hostname and the per-request `req` binding: every line carries its own `reqId`.
+      bindings: () => ({})
+    },
+    timestamp: pino.stdTimeFunctions.isoTime
+  },
+  logDestination
+);
 
 // A stray promise rejection would otherwise terminate the instance and cut every other download running on it.
 process.on('unhandledRejection', (reason) => {
