@@ -90,7 +90,7 @@ const CLOSED_MAX_REQUESTS = 2000;
 const CLOSED_MAX_AGE_MS = 60000;
 const heldEvents = new Map();
 const closedRequests = new Map();
-const stdoutStream = pino.destination(1);
+const stdoutStream = pino.destination({ fd: 1, sync: true });
 
 function writeLogLine(entry) {
   stdoutStream.write(`${typeof entry === 'string' ? entry.trimEnd() : JSON.stringify(entry)}\n`);
@@ -119,11 +119,38 @@ function namedEvents(events) {
   );
 }
 
+function writeCombinedLine(requestId) {
+  const held = heldEvents.get(requestId);
+
+  if (!held || !held.completion) return;
+
+  clearTimeout(held.timer);
+  heldEvents.delete(requestId);
+
+  if (closedRequests.size >= CLOSED_MAX_REQUESTS) {
+    closedRequests.delete(closedRequests.keys().next().value);
+  }
+
+  closedRequests.set(requestId, Date.now());
+
+  const entry = held.completion;
+
+  entry.events = namedEvents(held.events);
+  if (held.dropped) entry.eventsDropped = held.dropped;
+
+  writeLogLine(entry);
+}
+
 function sweepHeldEvents(force = false) {
   const now = Date.now();
 
   for (const [requestId, held] of heldEvents) {
     if (force || now - held.at > HELD_MAX_AGE_MS) {
+      if (held.completion) {
+        writeCombinedLine(requestId);
+        continue;
+      }
+
       heldEvents.delete(requestId);
       writeHeldAsLines(requestId, held);
     }
@@ -170,34 +197,35 @@ const logDestination = {
           writeHeldAsLines(oldestId, oldest);
         }
 
-        held = { at: Date.now(), events: [], dropped: 0 };
+        held = { at: Date.now(), events: [], dropped: 0, completion: null, timer: null, finalSeen: false };
         heldEvents.set(requestId, held);
       }
 
       if (held.events.length < HELD_MAX_EVENTS) held.events.push(event);
       else held.dropped += 1;
+
+      // RESPONSE_FINAL is the last line logged for a request, so the combined line can be written now.
+      if (event.event === 'RESPONSE_FINAL') {
+        held.finalSeen = true;
+        if (held.completion) writeCombinedLine(requestId);
+      }
+
       return;
     }
 
     if (requestId && (entry.msg === 'request completed' || entry.msg === 'request errored')) {
-      // Wait one turn of the event loop so the closing RESPONSE_FINAL line is included.
-      setImmediate(() => {
-        const held = heldEvents.get(requestId);
-        heldEvents.delete(requestId);
+      let held = heldEvents.get(requestId);
 
-        if (closedRequests.size >= CLOSED_MAX_REQUESTS) {
-          closedRequests.delete(closedRequests.keys().next().value);
-        }
+      if (!held) {
+        held = { at: Date.now(), events: [], dropped: 0, completion: null, timer: null, finalSeen: false };
+        heldEvents.set(requestId, held);
+      }
 
-        closedRequests.set(requestId, Date.now());
+      held.completion = entry;
 
-        if (held) {
-          entry.events = namedEvents(held.events);
-          if (held.dropped) entry.eventsDropped = held.dropped;
-        }
-
-        writeLogLine(entry);
-      });
+      // Normally RESPONSE_FINAL was already logged or follows in the same instant. If it never comes, write anyway.
+      if (held.finalSeen) writeCombinedLine(requestId);
+      else held.timer = setTimeout(() => writeCombinedLine(requestId), 100);
       return;
     }
 
