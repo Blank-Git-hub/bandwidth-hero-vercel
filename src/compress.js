@@ -2886,7 +2886,13 @@ export default async function compress(req, res, buffer, governor) {
     const currentRssMB = memGov.getRssMB();
     if (activeRequests === 0 && inflight.current() <= 1 && (currentRssMB >= RECYCLE_RSS_MB || recycleAfterRefusal)) {
       log.warn(
-        { event: 'SELF_RECYCLE', rssMB: currentRssMB, recycleMB: RECYCLE_RSS_MB, afterRefusal: recycleAfterRefusal },
+        {
+          event: 'SELF_RECYCLE',
+          reqId,
+          rssMB: currentRssMB,
+          recycleMB: RECYCLE_RSS_MB,
+          afterRefusal: recycleAfterRefusal
+        },
         '[SELF-RECYCLE] RSS above recycle threshold or page refused on an idle instance, recycling after response flush'
       );
       // Exit as soon as the response is done. A timer would not fire until the instance is thawed for the next
