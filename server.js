@@ -80,6 +80,61 @@ app.use((req, res, next) => {
   next();
 });
 
+// Response headers left out of the request log: constant security headers, and diagnostic headers whose
+// values are already logged as event fields (COMPRESS, FORMAT_DECISION, ENCODE_SLOT, RESPONSE_FINAL).
+const LOG_SKIPPED_RESPONSE_HEADERS = new Set([
+  'cross-origin-opener-policy',
+  'cross-origin-resource-policy',
+  'origin-agent-cluster',
+  'referrer-policy',
+  'strict-transport-security',
+  'x-content-type-options',
+  'x-dns-prefetch-control',
+  'x-download-options',
+  'x-frame-options',
+  'x-permitted-cross-domain-policies',
+  'x-xss-protection',
+  'content-security-policy',
+  'vary',
+  'last-modified',
+  'x-request-id',
+  'x-vercel-internal-timing',
+  'x-adaptive-concurrency',
+  'x-adaptive-limit',
+  'x-adaptive-active',
+  'x-adaptive-bucket',
+  'x-adaptive-budget',
+  'x-adaptive-predicted',
+  'x-adaptive-effort',
+  'x-adaptive-risk',
+  'x-adaptive-pressure',
+  'x-adaptive-encode-wait',
+  'x-adaptive-encode-queued',
+  'x-adaptive-encode-active',
+  'x-adaptive-actual',
+  'x-adaptive-error',
+  'x-memory-governor',
+  'x-pixel-cost',
+  'x-cpu-lag',
+  'x-cpu-pressure',
+  'x-format-reason',
+  'x-output-width',
+  'x-output-height',
+  'x-encode-dims',
+  'x-encode-effort',
+  'x-encode-quality',
+  'x-processing-time',
+  'x-compression-ratio',
+  'x-bytes-saved',
+  'x-quality-grade',
+  'x-quality-score',
+  'x-image-type',
+  'x-watchdog-timings',
+  'x-sharpen',
+  'x-upstream-content-length',
+  'x-palette'
+]);
+
 // One log entry per request: info-level event lines are held until that request's own
 // "request completed" line, then written together as its `events` list.
 // Warnings, errors and lines without a request ID are written immediately.
@@ -218,11 +273,14 @@ const logDestination = {
       return;
     }
 
-    // Warnings and errors are still written immediately below, and a copy goes into the request's combined entry.
+    // Warnings appear only in the request's combined entry. Errors are also written immediately below, so they
+    // survive if the instance dies before the request finishes.
     if (requestId && (entry.level === 'warn' || entry.level === 'error') && !closedRequests.has(requestId)) {
       const { reqId, req, ...copy } = entry;
 
       holdEvent(requestId, copy);
+
+      if (entry.level === 'warn') return;
     }
 
     if (requestId && (entry.msg === 'request completed' || entry.msg === 'request errored')) {
@@ -300,6 +358,15 @@ app.use(
       uptimeSec: Math.floor(process.uptime())
     }),
     serializers: {
+      res(res) {
+        const headers = {};
+
+        for (const [name, value] of Object.entries(res.headers || {})) {
+          if (!LOG_SKIPPED_RESPONSE_HEADERS.has(name)) headers[name] = value;
+        }
+
+        return { statusCode: res.statusCode, headers };
+      },
       req(req) {
         let url = req.url || '';
 
