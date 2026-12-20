@@ -2895,10 +2895,15 @@ export default async function compress(req, res, buffer, governor) {
         },
         '[SELF-RECYCLE] RSS above recycle threshold or page refused on an idle instance, recycling after response flush'
       );
-      // Exit as soon as the response is done. A timer would not fire until the instance is thawed for the next
-      // request, and would then exit underneath it.
+      // Exit shortly after the response is done, so the platform can finish the invocation first. A timer that
+      // fires late means the instance was frozen in between and a new request may be arriving, so skip it.
       const recycle = () => {
-        if (activeRequests === 0 && inflight.current() === 0) process.exit(0);
+        const scheduledAt = Date.now();
+
+        setTimeout(() => {
+          if (Date.now() - scheduledAt > 1000) return;
+          if (activeRequests === 0 && inflight.current() === 0) process.exit(0);
+        }, 250).unref();
       };
       if (res.writableEnded || res.destroyed) recycle();
       else res.once('close', recycle);
