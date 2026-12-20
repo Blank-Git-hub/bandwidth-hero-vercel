@@ -90,7 +90,7 @@ const CLOSED_MAX_REQUESTS = 2000;
 const CLOSED_MAX_AGE_MS = 60000;
 const heldEvents = new Map();
 const closedRequests = new Map();
-const stdoutStream = pino.destination({ fd: 1, sync: true });
+const stdoutStream = pino.destination(1);
 
 function writeLogLine(entry) {
   stdoutStream.write(`${typeof entry === 'string' ? entry.trimEnd() : JSON.stringify(entry)}\n`);
