@@ -347,7 +347,8 @@ app.use(
       reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
-      uptimeSec: Math.floor(process.uptime())
+      uptimeSec: Math.floor(process.uptime()),
+      ...(res.writableFinished ? {} : { aborted: true })
     }),
     customErrorObject: (req, res, err, val) => ({
       ...val,
@@ -355,7 +356,8 @@ app.use(
       reqId: req.id,
       rssMB: memoryGovernor.getRssMB(),
       inflight: inflight.current(),
-      uptimeSec: Math.floor(process.uptime())
+      uptimeSec: Math.floor(process.uptime()),
+      ...(res.writableFinished ? {} : { aborted: true })
     }),
     serializers: {
       res(res) {
@@ -409,7 +411,7 @@ app.use((req, res, next) => {
     const status = res.statusCode;
 
     const emptyBody = contentLength === null || contentLength === '0';
-    const suspicious = status === 304 || ghost || emptyBody || contentType.startsWith('image/');
+    const suspicious = status === 304 || status >= 400 || ghost || emptyBody || contentType.startsWith('image/');
 
     if (!suspicious) return;
 
