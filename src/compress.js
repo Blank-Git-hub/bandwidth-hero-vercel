@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { createHash, webcrypto } from 'node:crypto';
+import { writeSync } from 'node:fs';
 import { LRUCache } from 'lru-cache';
 import memoryGovernor from './memoryGovernor.js';
 import concurrencyGovernor from './concurrencyGovernor.js';
@@ -207,20 +208,24 @@ export function checkHealth() {
   });
 }
 
+// One JSON line in the same shape as the server's log lines, written synchronously so it also works inside the
+// process 'exit' handler, where nothing asynchronous can finish.
+function writeLifecycleLine(event, msg, fields) {
+  try {
+    writeSync(1, `${JSON.stringify({ level: 'warn', time: new Date().toISOString(), event, ...fields, msg })}\n`);
+  } catch {}
+}
+
 function gracefulShutdown(signal) {
   if (isShuttingDown) return;
 
-  console.warn(
-    {
-      event: 'GRACEFUL_SHUTDOWN',
-      signal,
-      activeRequests,
-      activeEncodes,
-      rssMB: memoryGovernor.getRssMB(),
-      uptimeSec: Math.floor(process.uptime())
-    },
-    '[SHUTDOWN] Instance shutdown requested'
-  );
+  writeLifecycleLine('GRACEFUL_SHUTDOWN', '[SHUTDOWN] Instance shutdown requested', {
+    signal,
+    activeRequests,
+    activeEncodes,
+    rssMB: memoryGovernor.getRssMB(),
+    uptimeSec: Math.floor(process.uptime())
+  });
 
   isShuttingDown = true;
   const forceTimeout = setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT);
@@ -286,15 +291,10 @@ setInterval(async () => {
   if (isShuttingDown || activeRequests > 0 || activeEncodes > 0 || inflight.current() > 0) return;
 
   if (tmpLow || rssHigh) {
-    console.warn(
-      {
-        event: 'RESOURCE_SELF_RECYCLE',
-        rssMB,
-        tmpFreeMB,
-        activeRequests,
-        activeEncodes
-      },
-      '[RESOURCE SELF-RECYCLE] Idle instance resource pressure, exiting gracefully'
+    writeLifecycleLine(
+      'RESOURCE_SELF_RECYCLE',
+      '[RESOURCE SELF-RECYCLE] Idle instance resource pressure, exiting gracefully',
+      { rssMB, tmpFreeMB, activeRequests, activeEncodes }
     );
 
     process.exit(0);
@@ -302,17 +302,13 @@ setInterval(async () => {
 }, 10000).unref();
 
 process.on('exit', (code) => {
-  console.warn(
-    {
-      event: 'PROCESS_EXIT',
-      code,
-      activeRequests,
-      activeEncodes,
-      rssMB: memoryGovernor.getRssMB(),
-      uptimeSec: Math.floor(process.uptime())
-    },
-    '[PROCESS EXIT]'
-  );
+  writeLifecycleLine('PROCESS_EXIT', '[PROCESS EXIT]', {
+    code,
+    activeRequests,
+    activeEncodes,
+    rssMB: memoryGovernor.getRssMB(),
+    uptimeSec: Math.floor(process.uptime())
+  });
 });
 
 const EXACT_CACHE_MAX_ENTRIES = safeInt(process.env.EXACT_CACHE_MAX_ENTRIES, 30);
