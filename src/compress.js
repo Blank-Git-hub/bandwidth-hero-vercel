@@ -1297,6 +1297,9 @@ export default async function compress(req, res, buffer, governor) {
 
   const abortController = new AbortController();
   const { signal } = abortController;
+  // A client that gives up is not a server failure: only the hard timeout counts against the limiter and director.
+  const hardTimedOut = () => signal.reason?.message === 'SHARP_HARD_TIMEOUT';
+  const clientGaveUp = () => signal.aborted && !hardTimedOut();
   let clientDisconnected = false;
   const startedAt = Date.now();
   const watchdog = {};
@@ -2479,9 +2482,9 @@ export default async function compress(req, res, buffer, governor) {
 
         activeEncodes--;
         concurrencyGovernor.releaseEncode({
-          success: !clientDisconnected && !signal.aborted,
-          timedOut: signal.aborted,
-          encodeTimeMs: encodeTime
+          success: !hardTimedOut(),
+          timedOut: hardTimedOut(),
+          encodeTimeMs: clientGaveUp() ? 0 : encodeTime
         });
       }
 
@@ -2509,19 +2512,21 @@ export default async function compress(req, res, buffer, governor) {
         effort: finalRecordedEffort,
         pressure: adaptivePressure
       });
-      adaptiveDirector.recordEncode({
-        format: outputFormat,
-        width: recordedW,
-        height: recordedH,
-        frames,
-        pixelCost: recordedPixelCost,
-        effort: finalRecordedEffort,
-        encodeMs: encodeTime,
-        predictedMs: calibrationPredictedMs,
-        pressure: adaptivePressure,
-        success: !clientDisconnected && !signal.aborted,
-        timedOut: signal.aborted
-      });
+      if (!clientGaveUp()) {
+        adaptiveDirector.recordEncode({
+          format: outputFormat,
+          width: recordedW,
+          height: recordedH,
+          frames,
+          pixelCost: recordedPixelCost,
+          effort: finalRecordedEffort,
+          encodeMs: encodeTime,
+          predictedMs: calibrationPredictedMs,
+          pressure: adaptivePressure,
+          success: !hardTimedOut(),
+          timedOut: hardTimedOut()
+        });
+      }
 
       res.setHeader('X-Processing-Time', `${encodeTime}ms`);
       res.setHeader('X-Adaptive-Actual', `${encodeTime}ms`);
@@ -2866,9 +2871,9 @@ export default async function compress(req, res, buffer, governor) {
 
     activeRequests--;
     concurrencyGovernor.release({
-      success: !clientDisconnected && !signal.aborted,
-      timedOut: signal.aborted,
-      encodeTimeMs: finalEncodeTime,
+      success: !hardTimedOut(),
+      timedOut: hardTimedOut(),
+      encodeTimeMs: clientGaveUp() ? 0 : finalEncodeTime,
       eventLoopLag: typeof eventLoopLag === 'number' ? eventLoopLag : 0
     });
 
