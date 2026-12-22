@@ -1002,7 +1002,6 @@ async function detectImageType(buffer, metadata) {
   }
 
   const isGrayscale = colorVariance < 15 && stdevSpread < 10;
-  const isHighContrast = totalEntropy > 6.5;
   const isColorful = colorVariance > 80;
   const aspectRatio = (metadata.height || 0) / Math.max(metadata.width || 1, 1);
   const isMangaStrip = aspectRatio > 2.5;
@@ -1012,7 +1011,6 @@ async function detectImageType(buffer, metadata) {
 
   return {
     isGrayscale,
-    isHighContrast,
     isColorful,
     isMangaStrip,
     isMangaPage,
@@ -1681,7 +1679,6 @@ export default async function compress(req, res, buffer, governor) {
         // All enhancement features are already disabled, so neutral defaults are safe.
         analysis = {
           isGrayscale: false,
-          isHighContrast: false,
           isColorful: false,
           isMangaStrip: false,
           isMangaPage: false,
@@ -1974,11 +1971,7 @@ export default async function compress(req, res, buffer, governor) {
 
       // Luminance fix
       if (ENABLE_LUMINANCE && allowPhotoFilters && !isAnimated) {
-        if (analysis.meanLuminance < 85 && analysis.stdevLuminance < 50) {
-          pipeline = pipeline.gamma(1.4);
-          res.setHeader('X-Luminance-Fix', 'UNDEREXPOSED');
-          recordMetric('luminanceFix');
-        } else if (isPhotoMode && analysis.meanLuminance > 210 && analysis.stdevLuminance < 50) {
+        if (isPhotoMode && analysis.meanLuminance > 210 && analysis.stdevLuminance < 50) {
           pipeline = pipeline.linear(0.7, 0);
           res.setHeader('X-Luminance-Fix', 'OVEREXPOSED');
           res.setHeader('X-Luminance-Method', 'LINEAR_DARKEN');
@@ -2599,7 +2592,6 @@ export default async function compress(req, res, buffer, governor) {
         exactCache.set(exactKey, cacheEntry);
       }
 
-      res.setHeader('X-Perceptual-Cache', 'REMOVED');
       if (contentType === 'image/avif') res.setHeader('X-Chroma-Subsampling', avifChroma);
       res.setHeader('X-Encode-Quality', String(quality));
       res.setHeader('X-Encode-Dims', `${targetWidth || origW}x${targetHeight || origH}`);
