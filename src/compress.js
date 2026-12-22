@@ -128,8 +128,10 @@ let activeRequests = 0;
 let activeEncodes = 0;
 let isShuttingDown = false;
 
-// Share of the free /tmp space a resized animation may fill. A real out-of-space failure tightens it for the rest of the
-// instance's life, so a retry shrinks more and succeeds.
+// libvips keeps large images in memory (vipsEnv.js), so animations are not shrunk to fit /tmp unless this instance has
+// really run out of space. From then on this is the share of free /tmp a resized animation may fill, and each further
+// failure tightens it, so a retry shrinks more and succeeds.
+let tmpOutOfSpaceSeen = false;
 let tmpUseFactor = 0.6;
 
 function recordMetric(key, value = 1) {
@@ -2092,8 +2094,8 @@ export default async function compress(req, res, buffer, governor) {
         }
       }
 
-      // An animation is written to /tmp while it is resized, so the resized strip has to fit the free space
-      if (canNativeAnimate) {
+      // Only after a real out-of-space failure: fit the resized animation into the free /tmp space
+      if (canNativeAnimate && tmpOutOfSpaceSeen) {
         const stripTmpFreeMB = await getTmpFreeMB();
         const diskScale = Math.max(0.3, Math.sqrt((stripTmpFreeMB * tmpUseFactor) / requiredStripMBPostSplice));
 
@@ -2833,6 +2835,7 @@ export default async function compress(req, res, buffer, governor) {
     }
 
     if (/no space left/i.test(safeMessage)) {
+      tmpOutOfSpaceSeen = true;
       tmpUseFactor = Math.max(0.2, tmpUseFactor * 0.75);
     }
 
