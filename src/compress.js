@@ -974,9 +974,10 @@ async function detectImageType(buffer, metadata) {
   }
   const { channels } = stats;
 
-  let totalEntropy = 0,
-    totalSharpness = 0,
-    colorVariance = 0;
+  // sharp reports entropy and sharpness once for the whole image (greyscale, alpha ignored), not per channel.
+  const totalEntropy = stats.entropy || 0;
+  const totalSharpness = stats.sharpness || 0;
+  let colorVariance = 0;
   let meanLuminance = 128,
     stdevLuminance = 50,
     maxLuminance = 255;
@@ -985,13 +986,6 @@ async function detectImageType(buffer, metadata) {
     meanLuminance = channels[0].mean || 128;
     stdevLuminance = channels[0].stdev || 50;
     maxLuminance = channels[0].max || 255;
-
-    for (const ch of channels) {
-      totalEntropy += ch.entropy || 0;
-      totalSharpness += ch.sharpness || 0;
-    }
-    totalEntropy /= channels.length;
-    totalSharpness /= channels.length;
 
     if (channels.length >= 3) {
       const rMean = channels[0].mean || 0;
@@ -1044,12 +1038,12 @@ function getViewportMaxDim(req) {
   return Math.max(320, Math.min(effectiveWidth, MAX_OUTPUT_DIM));
 }
 
-function getChromaSubsampling(analysis, format) {
+// Half-resolution colour smears small light text on saturated backgrounds (white on yellow differs almost only in
+// colour), so AVIF colour pages keep full-resolution colour unless encode time is short.
+function getChromaSubsampling(format, fullResolutionColor = false) {
   // JPEG bandwidth mode: always 4:2:0 for maximum savings.
-  // AVIF/WebP handle chroma internally and don't need this override.
   if (format === 'jpeg') return '4:2:0';
-  if (analysis.isColorful && analysis.sharpness > 80) return '4:4:4';
-  return '4:2:0';
+  return fullResolutionColor ? '4:4:4' : '4:2:0';
 }
 
 function getAvifLimitScale(width, height, totalPixelCost) {
@@ -1971,11 +1965,12 @@ export default async function compress(req, res, buffer, governor) {
       const userExplicitlyWantsColor = req.opts?.grayscale === false;
       const userExplicitlyWantsBW = req.opts?.grayscale === true;
 
-      if (
+      const convertsToGrayscale =
         FORCE_GRAYSCALE ||
         userExplicitlyWantsBW ||
-        (!userExplicitlyWantsColor && analysis.isGrayscale && !analysis.isColorful)
-      ) {
+        (!userExplicitlyWantsColor && analysis.isGrayscale && !analysis.isColorful);
+
+      if (convertsToGrayscale) {
         pipeline = pipeline.grayscale();
       }
 
@@ -2392,6 +2387,12 @@ export default async function compress(req, res, buffer, governor) {
 
       activeEncodes++;
 
+      // Grayscale pages carry no colour. A page already shrunk for time, or encoded under CPU pressure, stays 4:2:0.
+      const avifChroma = getChromaSubsampling(
+        'avif',
+        !convertsToGrayscale && !cpuPressure && watchdogScaleFactor === 1
+      );
+
       try {
         const onAbort = () => {
           pipeline.destroy();
@@ -2407,7 +2408,7 @@ export default async function compress(req, res, buffer, governor) {
                 .avif({
                   quality: Math.min(quality, 63),
                   effort: Math.min(Math.max(safeEncodeEffort, 0), 9),
-                  chromaSubsampling: getChromaSubsampling(analysis, 'avif')
+                  chromaSubsampling: avifChroma
                 })
                 .toBuffer();
               contentType = 'image/avif';
@@ -2454,7 +2455,7 @@ export default async function compress(req, res, buffer, governor) {
                 jpegQuality = Math.max(1, jpegQuality - 2);
               }
 
-              const jpegChroma = getChromaSubsampling(analysis, 'jpeg');
+              const jpegChroma = getChromaSubsampling('jpeg');
 
               outputBuffer = await pipeline
                 .jpeg({
@@ -2601,6 +2602,7 @@ export default async function compress(req, res, buffer, governor) {
       }
 
       res.setHeader('X-Perceptual-Cache', 'REMOVED');
+      if (contentType === 'image/avif') res.setHeader('X-Chroma-Subsampling', avifChroma);
       res.setHeader('X-Encode-Quality', String(quality));
       res.setHeader('X-Encode-Dims', `${targetWidth || origW}x${targetHeight || origH}`);
       res.setHeader('Content-Type', contentType);
