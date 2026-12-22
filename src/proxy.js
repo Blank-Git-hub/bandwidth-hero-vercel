@@ -634,7 +634,6 @@ export default async function proxy(req, res) {
     return sendFailure(res, 'invalid_url');
   }
 
-  res.locals.failOpenUrl = targetUrl;
   const { 'user-agent': userAgent } = req.headers;
 
   let autoReferer = '';
@@ -1144,8 +1143,6 @@ export default async function proxy(req, res) {
 
       return;
     }
-
-    return bypass(req, res, rawBody, statusCode);
   } catch (error) {
     return sendUpstreamFailure(req, res, error, log, reqId);
   } finally {
