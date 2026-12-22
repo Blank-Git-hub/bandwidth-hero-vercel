@@ -376,9 +376,11 @@ app.use(
         );
 
         if (process.env.LOG_FULL_URL !== 'true') {
-          url = url.replace(/([?&]url=)([^&]*)/i, (_m, prefix, value) => {
+          // An unencoded url= value runs to the end of the query: its own parameters (often signed) belong to it.
+          url = url.replace(/([?&]url=)(https?:\/\/.*|[^&]*)/i, (_m, prefix, value) => {
             try {
-              return prefix + encodeURIComponent(new URL(decodeURIComponent(value)).origin + '/*');
+              const target = /^https?:\/\//i.test(value) ? value : decodeURIComponent(value);
+              return prefix + encodeURIComponent(new URL(target).origin + '/*');
             } catch {
               return prefix + '[REDACTED]';
             }
