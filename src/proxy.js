@@ -995,22 +995,14 @@ export default async function proxy(req, res) {
 
     const compressEligible = shouldCompress(req, rawBody, memoryGovernor);
 
+    // A valid image rejected by the memory budget gets a retryable 503, never an uncompressed passthrough.
+    // Non-images were already refused above.
     if (!compressEligible) {
-      const { originType } = req.opts || {};
-      const isImageType = originType && originType.startsWith('image/');
-      const isExcludedType = ['application/pdf', 'image/x-icon', 'image/vnd.microsoft.icon'].includes(originType);
-
-      // A valid image rejected by the memory budget gets a retryable 503, never an uncompressed passthrough
-      if (isImageType && !isExcludedType) {
-        res.setHeader('Retry-After', '5');
-        res.setHeader('Cache-Control', 'no-store');
-        res.removeHeader('ETag');
-        res.setHeader('X-Force-AVIF', 'MEMORY_BUDGET_EXCEEDED');
-        return res.status(503).json({ error: 'Memory budget exceeded. Try again shortly.' });
-      }
-
-      // Non-image or excluded type: bypass
-      return bypass(req, res, rawBody, statusCode);
+      res.setHeader('Retry-After', '5');
+      res.setHeader('Cache-Control', 'no-store');
+      res.removeHeader('ETag');
+      res.setHeader('X-Force-AVIF', 'MEMORY_BUDGET_EXCEEDED');
+      return res.status(503).json({ error: 'Memory budget exceeded. Try again shortly.' });
     }
 
     if (compressEligible) {
