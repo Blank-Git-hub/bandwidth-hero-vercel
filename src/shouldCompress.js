@@ -1,5 +1,3 @@
-const EXCLUDED_TYPES = new Set(['application/pdf', 'image/x-icon', 'image/vnd.microsoft.icon']);
-
 export default function shouldCompress(req, buffer, memoryGovernor) {
   const { originType } = req.opts || {};
 
@@ -7,7 +5,7 @@ export default function shouldCompress(req, buffer, memoryGovernor) {
     return false;
   }
 
-  if (!originType.startsWith('image/') || EXCLUDED_TYPES.has(originType)) {
+  if (!originType.startsWith('image/')) {
     return false;
   }
 
