@@ -122,10 +122,10 @@ describe('shouldCompress', () => {
     assert.equal(shouldCompress(req, buf, null), false);
   });
 
-  test('rejects favicon', () => {
+  test('accepts favicon (sharp tries it; no uncompressed passthrough)', () => {
     const req = { opts: { originType: 'image/x-icon' } };
     const buf = Buffer.from([0x00, 0x00, 0x01, 0x00]);
-    assert.equal(shouldCompress(req, buf, null), false);
+    assert.equal(shouldCompress(req, buf, null), true);
   });
 
   test('accepts JPEG with no governor', () => {
