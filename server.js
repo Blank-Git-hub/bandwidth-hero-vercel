@@ -388,8 +388,7 @@ app.use(
         return {
           id: req.id,
           method: req.method,
-          url,
-          remoteAddress: req.ip
+          url
         };
       }
     }
