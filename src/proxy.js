@@ -517,6 +517,10 @@ async function fetchWithBackoff(url, headers, signal, deadlineAt = Date.now() + 
   const totalDeadline = deadlineAt;
   let lastError = null;
 
+  // One signal covers the client's abort and the shared deadline, so it also stops a body that is still downloading.
+  const deadlineSignal = AbortSignal.timeout(Math.max(1, totalDeadline - Date.now()));
+  const requestSignal = signal ? AbortSignal.any([signal, deadlineSignal]) : deadlineSignal;
+
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const remaining = totalDeadline - Date.now();
 
@@ -526,7 +530,7 @@ async function fetchWithBackoff(url, headers, signal, deadlineAt = Date.now() + 
 
     try {
       const attemptDeadline = Math.min(remaining, UPSTREAM_DEADLINE_MS);
-      const res = await safeRequest(url, headers, signal, 5, attemptDeadline);
+      const res = await safeRequest(url, headers, requestSignal, 5, attemptDeadline);
 
       if (RETRYABLE_STATUSES.has(res.statusCode) && attempt < MAX_RETRIES) {
         lastError = new Error(`RETRYABLE_STATUS_${res.statusCode}`);
@@ -537,8 +541,13 @@ async function fetchWithBackoff(url, headers, signal, deadlineAt = Date.now() + 
     } catch (err) {
       lastError = err;
 
-      if (!RETRYABLE_CODES.has(err.code)) {
-        throw err;
+      if (deadlineSignal.aborted && !signal?.aborted) {
+        lastError = new Error('UPSTREAM_DEADLINE');
+        lastError.code = 'UPSTREAM_DEADLINE';
+      }
+
+      if (!RETRYABLE_CODES.has(lastError.code)) {
+        throw lastError;
       }
     }
 
