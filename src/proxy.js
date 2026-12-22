@@ -190,81 +190,49 @@ function extractGhostDims(buffer) {
 
       // EOI or SOS: stop scanning.
       if (marker === 0xd9 || marker === 0xda) {
-        break;
-      }
+// Temporary failures: the client is told to retry.
+const TRANSIENT_STATUS = {
+  upstream_timeout: 504,
+  byte_budget_exceeded: 503,
+  download_budget_exceeded: 503,
+  body_too_large: 503,
+  proxy_error: 502,
+  corrupt_image: 502,
+  decompress_failed: 502
+};
 
-      // SOF markers, excluding DHT/JPG/DAC-style markers.
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        if (offset + 9 <= maxScan) {
-          const height = buffer.readUInt16BE(offset + 5);
-          const width = buffer.readUInt16BE(offset + 7);
+// Failures that a retry will not change. Any reason listed in neither table answers 502.
+const PERMANENT_STATUS = {
+  upstream_404: 404,
+  upstream_410_gone: 410,
+  upstream_403: 403,
+  ssrf_blocked: 403,
+  not_an_image: 502,
+  missing_url: 400,
+  invalid_url: 400
+};
 
-          return isValidGhostDim(width) && isValidGhostDim(height) ? { width, height } : null;
-        }
+// Every failure answers with a real error status, so a client never saves a blank placeholder as a page.
+// Redirecting to the original image is intentionally disabled: it would download uncompressed images.
+function sendFailure(res, reason = 'unknown') {
+  if (res.headersSent) return;
 
-        break;
-      }
+  res.setHeader('X-Ghost-Reason', reason);
 
-      const segmentLength = buffer.readUInt16BE(offset + 2);
+  const transientStatus =
+    TRANSIENT_STATUS[reason] ||
+    (reason === 'upstream_error_429' ? 503 : /^upstream_error_5\d\d$/.test(reason) ? 502 : 0);
 
-      if (!Number.isFinite(segmentLength) || segmentLength < 2) {
-        break;
-      }
+  if (transientStatus) res.setHeader('Retry-After', '5');
 
-      offset += 2 + segmentLength;
-    }
-  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.removeHeader('ETag');
+  res.removeHeader('Content-Type');
 
-  return null;
-}
-
-function sendGhost(res, cacheSeconds = 3600, hint = null, reason = 'unknown') {
-  if (!res.headersSent) {
-    res.setHeader('X-Ghost-Reason', reason);
-    // Transient failures: answer with a real error status so clients retry instead of saving a blank 1x1 page.
-    const TRANSIENT_STATUS = {
-      upstream_timeout: 504,
-      byte_budget_exceeded: 503,
-      download_budget_exceeded: 503,
-      body_too_large: 503,
-      proxy_error: 502,
-      corrupt_image: 502,
-      decompress_failed: 502
-    };
-    const transientStatus =
-      TRANSIENT_STATUS[reason] ||
-      (reason === 'upstream_error_429' ? 503 : /^upstream_error_5\d\d$/.test(reason) ? 502 : 0);
-    if (transientStatus) {
-      res.setHeader('Retry-After', '5');
-      res.setHeader('Cache-Control', 'no-store');
-      res.removeHeader('ETag');
-      res.removeHeader('Content-Type');
-      return res.status(transientStatus).json({ error: 'Temporary upstream failure', reason });
-    }
-    // Redirecting the client to the original image is intentionally disabled: it would download uncompressed images.
-    if (reason === 'not_an_image') cacheSeconds = 0;
-    const accept = String(hint?.accept || '');
-    const body = hint?.body;
-
-    if (accept.includes('image/svg+xml') && Buffer.isBuffer(body) && body.length > 0) {
-      const dims = extractGhostDims(body);
-      const svg = dims ? ghostSvgFromDims(dims.width, dims.height) : null;
-
-      if (svg) {
-        res.setHeader('Content-Type', 'image/svg+xml');
-        res.setHeader('Cache-Control', `public, max-age=${cacheSeconds}`);
-        res.setHeader('Vary', 'Accept');
-        res.setHeader('x-ghost', 'true');
-        res.status(200).end(svg);
-        return;
-      }
-    }
-
-    res.setHeader('Content-Type', 'image/gif');
-    res.setHeader('Cache-Control', `public, max-age=${cacheSeconds}`);
-    res.setHeader('x-ghost', 'true');
-    res.status(200).end(GHOST_GIF);
-  }
+  return res.status(transientStatus || PERMANENT_STATUS[reason] || 502).json({
+    error: transientStatus ? 'Temporary upstream failure' : 'Upstream request failed',
+    reason
+  });
 }
 
 function toBuffer(value) {
@@ -596,17 +564,17 @@ function sendUpstreamFailure(req, res, error, log, reqId) {
   const isBodyTooLarge =
     error.message === 'BODY_TOO_LARGE' || error.code === 'ERR_BODY_LARGE' || error.code === 'BODY_TOO_LARGE';
 
-  if (isBodyTooLarge) return sendGhost(res, 3600, null, 'body_too_large');
+  if (isBodyTooLarge) return sendFailure(res, 'body_too_large');
 
   const code = error.code;
 
   if (code === 'SSRF_BLOCKED_REDIRECT') {
-    return sendGhost(res, 86400, null, 'ssrf_blocked');
+    return sendFailure(res, 'ssrf_blocked');
   }
 
-  // Unresolvable or blocked DNS is usually transient: answer with a retryable error, never a cached blank image.
+  // Unresolvable or blocked DNS is usually transient: answer with a retryable error.
   if (code === 'SSRF_BLOCKED_DNS') {
-    return sendGhost(res, 60, null, 'proxy_error');
+    return sendFailure(res, 'proxy_error');
   }
 
   if (
@@ -616,11 +584,11 @@ function sendUpstreamFailure(req, res, error, log, reqId) {
     code === 'UND_ERR_BODY_TIMEOUT' ||
     code === 'UPSTREAM_DEADLINE'
   ) {
-    return sendGhost(res, 60, null, 'upstream_timeout');
+    return sendFailure(res, 'upstream_timeout');
   }
 
   log.error({ reqId, error: sanitizeError(error) }, '[PROXY ERROR]');
-  return sendGhost(res, 60, null, 'proxy_error');
+  return sendFailure(res, 'proxy_error');
 }
 
 export default async function proxy(req, res) {
@@ -642,7 +610,7 @@ export default async function proxy(req, res) {
   }
 
   if (!targetUrl || typeof targetUrl !== 'string') {
-    return sendGhost(res, 60, null, 'missing_url');
+    return sendFailure(res, 'missing_url');
   }
 
   targetUrl = targetUrl.trim();
@@ -654,7 +622,7 @@ export default async function proxy(req, res) {
   try {
     targetUrl = new URL(targetUrl).href;
   } catch {
-    return sendGhost(res, 60, null, 'invalid_url');
+    return sendFailure(res, 'invalid_url');
   }
 
   res.locals.failOpenUrl = targetUrl;
@@ -831,7 +799,7 @@ export default async function proxy(req, res) {
         try {
           rawBody = await decompressBody(rawBody, encoding);
         } catch {
-          return sendGhost(res, 60, null, 'decompress_failed');
+          return sendFailure(res, 'decompress_failed');
         }
       }
     }
@@ -840,12 +808,12 @@ export default async function proxy(req, res) {
 
     const downloadBudget = memoryGovernor.getDownloadBudget();
     if (rawBody.length > downloadBudget) {
-      return sendGhost(res, 3600, { body: rawBody, accept: req.headers.accept }, 'download_budget_exceeded');
+      return sendFailure(res, 'download_budget_exceeded');
     }
 
     if (rawBody.length > 0) {
       if (!memoryGovernor.admitBytes(rawBody.length)) {
-        return sendGhost(res, 60, { body: rawBody, accept: req.headers.accept }, 'byte_budget_exceeded');
+        return sendFailure(res, 'byte_budget_exceeded');
       }
 
       reservedBodyBytes = rawBody.length;
@@ -894,12 +862,11 @@ export default async function proxy(req, res) {
         '[GHOST] Upstream error status'
       );
     }
-    if (statusCode === 404) return sendGhost(res, 300, { body: rawBody, accept: req.headers.accept }, 'upstream_404');
-    if (statusCode === 410)
-      return sendGhost(res, 86400, { body: rawBody, accept: req.headers.accept }, 'upstream_410_gone');
-    if (statusCode === 403) return sendGhost(res, 300, { body: rawBody, accept: req.headers.accept }, 'upstream_403');
+    if (statusCode === 404) return sendFailure(res, 'upstream_404');
+    if (statusCode === 410) return sendFailure(res, 'upstream_410_gone');
+    if (statusCode === 403) return sendFailure(res, 'upstream_403');
     if (statusCode !== 304 && (statusCode < 200 || statusCode >= 300)) {
-      return sendGhost(res, 60, { body: rawBody, accept: req.headers.accept }, `upstream_error_${statusCode}`);
+      return sendFailure(res, `upstream_error_${statusCode}`);
     }
 
     // Unknown magic bytes but the upstream declares an image type: let sharp try it instead of blocking the codec.
@@ -925,7 +892,7 @@ export default async function proxy(req, res) {
         },
         '[GHOST] Upstream returned non-image body'
       );
-      return sendGhost(res, 3600, { body: rawBody, accept: req.headers.accept }, 'not_an_image');
+      return sendFailure(res, 'not_an_image');
     }
 
     if (req.query?.debug === '1') {
@@ -1151,7 +1118,7 @@ export default async function proxy(req, res) {
             },
             '[CORRUPT RETRY] All retry attempts exhausted'
           );
-          return sendGhost(res, 3600, { body: rawBody, accept: req.headers.accept }, 'corrupt_image');
+          return sendFailure(res, 'corrupt_image');
         }
       } else if (compressError) {
         throw compressError;
