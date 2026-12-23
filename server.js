@@ -406,12 +406,11 @@ app.use((req, res, next) => {
     const rawLength = res.getHeader('content-length');
     const contentLength = rawLength === undefined ? null : String(rawLength);
     const contentType = String(res.getHeader('content-type') || '');
-    const ghost = String(res.getHeader('x-ghost') || '').toLowerCase() === 'true';
     const ghostReason = String(res.getHeader('x-ghost-reason') || '');
     const status = res.statusCode;
 
     const emptyBody = contentLength === null || contentLength === '0';
-    const suspicious = status === 304 || status >= 400 || ghost || emptyBody || contentType.startsWith('image/');
+    const suspicious = status === 304 || status >= 400 || emptyBody || contentType.startsWith('image/');
 
     if (!suspicious) return;
 
@@ -422,7 +421,6 @@ app.use((req, res, next) => {
         status,
         contentLength,
         contentType: contentType || null,
-        ghost,
         ghostReason,
         adaptiveConcurrency: String(res.getHeader('x-adaptive-concurrency') || ''),
         memoryGovernor: String(res.getHeader('x-memory-governor') || ''),
